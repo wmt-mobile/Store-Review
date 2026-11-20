@@ -26,7 +26,10 @@ export function pickAppStoreState(versionsResp, submissionsResp) {
   let submittedAt = null;
   for (const s of submissionsResp?.data || []) {
     const vid = s.relationships?.appStoreVersionForReview?.data?.id;
-    if (vid === current.id && s.attributes?.submittedDate) submittedAt = Date.parse(s.attributes.submittedDate);
+    if (vid === current.id && s.attributes?.submittedDate) {
+      const t = Date.parse(s.attributes.submittedDate);
+      if (!submittedAt || t > submittedAt) submittedAt = t; // newest submission wins (older ones may be removed)
+    }
   }
   return {
     version: current.version,

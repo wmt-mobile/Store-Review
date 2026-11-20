@@ -100,7 +100,14 @@ export class Tracker {
 
     const chans = (this.d.channels[appKey] ||= {});
     const prev = chans[channel];
-    const sameState = prev && prev.status === status && (prev.version || '') === (version || '');
+    // Same build pulled from review and sent again between two polls: the status never looked different,
+    // but Apple's submission time moved forward. That is a new review cycle, so it must post again.
+    const resubmitted = Boolean(
+      prev && prev.status === status && (prev.version || '') === (version || '') &&
+      submittedAt && prev.submittedAt && submittedAt > prev.submittedAt + 60_000 &&
+      isPending(describe(app.store, channel, status).category)
+    );
+    const sameState = prev && prev.status === status && (prev.version || '') === (version || '') && !resubmitted;
     if (sameState) {
       // refresh non-identity fields silently (reason may arrive later, submittedAt from API)
       let dirty = false;
@@ -161,7 +168,7 @@ export class Tracker {
       const brandNewApp = Object.keys(chans).length === 1;
       notify = to.category !== 'none' && !(brandNewApp && to.category === 'live');
     }
-    if (notify && from && from.category === to.category && from.label === to.label && !versionChanged) notify = false;
+    if (notify && from && from.category === to.category && from.label === to.label && !versionChanged && !resubmitted) notify = false;
     // already posted before (same version, same status) — don't post it twice
     if (lastPrior?.to === status) notify = false;
     if (app.hidden || app.muted) notify = false;
