@@ -33,9 +33,9 @@ function AiSummary({ r }) {
   if (!ai) {
     return (
       <div className="flex flex-col gap-[10px] p-[18px] bg-surface-2 rounded-[16px]">
-        <div className="text-[11px] font-extrabold tracking-[0.8px] text-ink-3">{r.store === 'apple' ? 'FROM APP STORE CONNECT' : 'FROM THE STORE EMAIL'}</div>
+        <div className="text-[11px] font-extrabold tracking-[0.8px] text-ink-3">{r.status === 'DEVELOPER_REJECTED' ? 'REMOVED BY YOUR TEAM' : r.store === 'apple' ? 'FROM APP STORE CONNECT' : 'FROM THE STORE EMAIL'}</div>
         <div className="text-[13.5px] leading-[20px] font-medium text-ink whitespace-pre-line">
-          {r.reason || (r.store === 'apple' ? 'Apple doesn’t share rejection reasons by API. Open App Store Connect → Resolution Center for the reviewer’s message.' : 'No details yet — the bot fills this in when the Play Console email arrives.')}
+          {r.status === 'DEVELOPER_REJECTED' ? 'This build was removed from review by the developer. Submit it again when the changes are ready.' : r.reason || (r.store === 'apple' ? 'Apple doesn’t share rejection reasons by API. Open App Store Connect → Resolution Center for the reviewer’s message.' : 'No details yet — the bot fills this in when the Play Console email arrives.')}
         </div>
       </div>
     );

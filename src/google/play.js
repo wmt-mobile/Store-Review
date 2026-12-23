@@ -1,8 +1,8 @@
 // Google Play: discovery (Reporting API apps:search) + tracks/releases (Publishing API).
 // The tool only opens and DISCARDS edits. It never commits anything.
 import { google } from 'googleapis';
-import { appKeyOf, mapLimit } from '../util.js';
-import { describe } from '../status-map.js';
+import { appKeyOf, displayVersion, mapLimit } from '../util.js';
+import { describe, isPending } from '../status-map.js';
 
 const SCOPES = ['https://www.googleapis.com/auth/androidpublisher', 'https://www.googleapis.com/auth/playdeveloperreporting'];
 const apis = new Map();
@@ -59,11 +59,25 @@ export async function fetchTracks(account, packageName) {
 }
 
 const ACTIVE = new Set(['completed', 'inProgress', 'halted']);
+/** Highest version code of a release (array or "10,11"); 0 when there is none. */
+const topCode = (codes) => Math.max(0, ...(Array.isArray(codes) ? codes : String(codes || '').split(',')).map(Number).filter(Number.isFinite));
+const artifactCodes = (r) => (r.activeArtifacts || []).map((a) => String(a.versionCode));
 
 /** Pure: given a track and the previous channel state, work out what to record. */
 export function deriveTrackState(track, prev, { initialized }) {
   const releases = track.releases || [];
-  const active = releases.find((r) => ACTIVE.has(r.status));
+  // the newest build wins; older ones stay listed while a new release is in review or rolling out
+  const active = releases.filter((r) => ACTIVE.has(r.status)).sort((a, b) => topCode(b.versionCodes) - topCode(a.versionCodes))[0];
+
+  // The build we were following is gone (discarded, or back to draft) and only older ones are left: the developer
+  // pulled it. Never fall back to the older build — its old result would be announced as news.
+  if (prev && topCode(prev.extra?.versionCodes) > topCode(active?.versionCodes)) {
+    const was = describe('google', track.track, prev.status).category;
+    const keep = (status) => ({ version: prev.version, status, extra: { ...prev.extra } });
+    if (was === 'rejected') return keep(prev.status);
+    if (isPending(was) || was === 'approved') return keep('DEVELOPER_REJECTED');
+  }
+
   const draft = releases.find((r) => r.status === 'draft');
   const rel = active || draft;
   if (!rel) return null;
@@ -78,7 +92,7 @@ export function deriveTrackState(track, prev, { initialized }) {
     if (!initialized) return fresh(rel.status === 'halted' ? 'HALTED' : rel.status === 'inProgress' ? 'ROLLOUT' : 'LIVE');
     return fresh('SENT_FOR_REVIEW');
   }
-  if (prevCodes !== codes || prev.extra?.releaseStatus === 'draft') return fresh('SENT_FOR_REVIEW');
+  if (prevCodes !== codes || prev.extra?.releaseStatus === 'draft' || prev.status === 'DEVELOPER_REJECTED') return fresh('SENT_FOR_REVIEW');
   if (rel.status === 'halted') return fresh('HALTED');
   if (prev.status === 'HALTED') return fresh(rel.status === 'inProgress' ? 'ROLLOUT' : 'LIVE');
   // Rollout reached 100%: completed release that we knew as live/rollout
@@ -162,13 +176,38 @@ export function lifecycleStatus(releases, next) {
   return st;
 }
 
+/** Pure: the version users can download now, when it isn't the release we're following. */
+export function publishedVersion(releases, next) {
+  const mine = String(next.extra?.versionCodes || '').split(',');
+  const rel = (releases || [])
+    .filter((r) => r.releaseLifecycleState === 'RELEASE_LIFECYCLE_STATE_PUBLISHED' && !artifactCodes(r).some((c) => mine.includes(c)))
+    .sort((a, b) => topCode(artifactCodes(b)) - topCode(artifactCodes(a)))[0];
+  return rel ? displayVersion('google', rel.releaseName, { versionCodes: artifactCodes(rel).join(',') }) : null;
+}
+
+/**
+ * Pure: repairs a state saved before pulled builds were recognised: an older build's rejection recorded right after
+ * a newer build that was in review / approved. Returns the newer build as pulled by the developer, or null.
+ */
+export function pulledBefore(history, track, next) {
+  const [last, before] = (history || []).filter((h) => h.channel === track);
+  if (next.status !== 'REJECTED' || last?.to !== 'REJECTED' || last.version !== next.version || !before) return null;
+  const code = (v) => Number(String(v || '').match(/^(\d+)\s*\(/)?.[1] || 0);
+  const cat = describe('google', track, before.to).category;
+  if (!(isPending(cat) || cat === 'approved') || !code(next.version) || code(before.version) <= code(next.version)) return null;
+  return { version: before.version, status: 'DEVELOPER_REJECTED', extra: { versionCodes: String(code(before.version)), releaseStatus: 'completed', userFraction: null } };
+}
+
+/** Pure: a policy notice (email) about the published build stays until a new build is sent; the release still reads "published". */
+export const keepsPolicyNotice = (next, st) => next.status === 'POLICY_ACTION' && (st === 'LIVE' || st === 'ROLLOUT');
+
 export async function pollPlayApp(account, tracker, packageName) {
   const key = appKeyOf('google', account.id, packageName);
   const tracks = await fetchTracks(account, packageName);
   const initialized = tracker.isInitialized(account.id);
   for (const t of tracks) {
     const prev = tracker.d.channels[key]?.[t.track];
-    const next = deriveTrackState(t, prev, { initialized });
+    let next = deriveTrackState(t, prev, { initialized });
     if (!next) continue;
     if (t.track === 'production' && next.status !== 'DRAFT') {
       let releases = null;
@@ -178,12 +217,15 @@ export async function pollPlayApp(account, tracker, packageName) {
         console.warn(`[play] release states for ${packageName}:`, e.message);
       }
       const st = releases && lifecycleStatus(releases, next);
-      if (st) next.status = st;
+      const policy = keepsPolicyNotice(next, st);
+      if (st && !policy) next.status = st;
       else if (!releases && ['submitted', 'in_review', 'approved'].includes(describe('google', t.track, next.status).category)) {
         const name = releaseVersionName(next.version);
         const onStore = name ? await publicPlayVersion(packageName) : null;
         if (onStore === name) next.status = next.extra.releaseStatus === 'inProgress' ? 'ROLLOUT' : 'LIVE';
       }
+      next = pulledBefore(tracker.d.history[key], t.track, next) || next;
+      if (releases) next.extra.liveVersion = policy ? displayVersion('google', next.version, next.extra) : publishedVersion(releases, next);
     }
     await tracker.update(key, t.track, next);
   }

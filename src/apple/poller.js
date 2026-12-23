@@ -1,6 +1,7 @@
 // Apple: App Store versions + TestFlight builds for every app in every team.
 import { appleClient, iconFromToken } from './client.js';
 import { appKeyOf, mapLimit } from '../util.js';
+import { describe, isPending, isDeveloperRejected } from '../status-map.js';
 
 const REMOVED = new Set(['DEVELOPER_REMOVED_FROM_SALE', 'REMOVED_FROM_SALE']);
 const LIVE = new Set(['READY_FOR_SALE', 'READY_FOR_DISTRIBUTION']);
@@ -37,6 +38,17 @@ export function pickAppStoreState(versionsResp, submissionsResp) {
     submittedAt,
     extra: { platform, build: current.build, liveVersion: live && live.id !== current.id ? live.version : undefined },
   };
+}
+
+/**
+ * Pure: a version that was waiting / in review / approved and is back to "Prepare for submission" was pulled by the
+ * developer (DEVELOPER_REJECTED is often gone again before the next poll). It stays that way until it is sent again.
+ */
+export function withDeveloperReject(prev, next) {
+  if (!prev || next?.status !== 'PREPARE_FOR_SUBMISSION' || prev.version !== next.version) return next;
+  const cat = describe('apple', 'appstore', prev.status).category;
+  const pulled = isPending(cat) || cat === 'approved' || isDeveloperRejected(prev.status);
+  return pulled ? { ...next, status: 'DEVELOPER_REJECTED' } : next;
 }
 
 /** Pure: TestFlight state from the latest builds response. */
@@ -90,7 +102,7 @@ export async function pollAppleApp(account, tracker, appId) {
     const subs = await client.reviewSubmissions(appId).catch(() => null);
     as = pickAppStoreState(versions, subs);
   }
-  if (as) await tracker.update(key, 'appstore', as);
+  if (as) await tracker.update(key, 'appstore', withDeveloperReject(tracker.d.channels[key]?.appstore, as));
 
   const tf = pickTestflightState(builds);
   if (tf) {

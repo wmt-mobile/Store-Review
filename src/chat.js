@@ -141,12 +141,12 @@ const kv = (label, text, icon) => ({ decoratedText: { topLabel: label, text: Str
 
 // Headline per status, matching the "Google Chat card kit" in the design.
 const HEADLINE = {
-  submitted: { emoji: '📨', title: () => 'Sent for review' },
+  submitted: { emoji: '📨', title: (to, extra) => (extra?.resubmitted ? 'Resubmitted for review' : 'Sent for review') },
   in_review: { emoji: '🔎', title: () => 'In review' },
   approved: { emoji: '☑️', title: (to) => (/release|publish|pending/i.test(to.label) || to.label === 'Approved' ? 'Approved · ready to publish' : to.label) },
   live: { emoji: '🚀', title: (to, extra) => (extra?.userFraction != null && extra.userFraction < 1 ? `Live · staged rollout ${Math.round(extra.userFraction * 100)}%` : 'Live') },
-  rejected: { emoji: '🚫', title: (to) => (to.label === 'Rejected' ? 'Rejected' : `Rejected · ${to.label.replace(/ rejected$/i, '')}`) },
-  action: { emoji: '🚫', title: (to) => (/policy/i.test(to.label) ? 'Rejected · Policy action' : to.label) },
+  rejected: { emoji: '🚫', title: (to, extra) => (/^(store|developer) rejected$/i.test(to.label) ? to.label : `Store rejected · ${to.label.replace(/ rejected$/i, '')}`) + (extra?.rejectionDetails ? ' · details' : '') },
+  action: { emoji: '🚫', title: (to) => (/policy/i.test(to.label) ? 'Store rejected · Policy action' : to.label) },
   removed: { emoji: '⛔', title: (to) => to.label },
 };
 
@@ -175,8 +175,9 @@ export function statusCard({ app, account, channel, version, extra, from, to, at
   const h = HEADLINE[to.category] || { emoji: to.emoji, title: () => to.label };
   const title = h.title(to, extra);
   const bad = ['rejected', 'action', 'removed'].includes(to.category);
-  const ai = bad ? extra?.ai : null;
-  const mailText = bad ? extra?.mailText : null;
+  const byDev = to.label === 'Developer rejected'; // pulled from review by the team, not a store decision
+  const ai = bad && !byDev ? extra?.ai : null;
+  const mailText = bad && !byDev ? extra?.mailText : null;
   const took = submittedAt && at ? fmtDuration(at - submittedAt) : null;
 
   // label/value rows, same order as the design cards
@@ -194,7 +195,12 @@ export function statusCard({ app, account, channel, version, extra, from, to, at
     add('🕒', 'Waited', took && `${took}${from ? ` · from ${from.label}` : ''}`, 'schedule');
   } else if (to.category === 'submitted') {
     add('📦', 'Version', ver, 'inventory_2');
+    if (extra?.resubmitted && extra.previousBuild) add('🧩', 'Build changed', `${extra.previousBuild} → ${extra.build}`, 'published_with_changes');
     add('🔁', 'From', from && from.label !== to.label ? from.label : null, 'swap_horiz');
+  } else if (to.category === 'rejected') {
+    add('👤', 'Rejected by', byDev ? 'Developer · build removed from review' : `${storeName} review`, 'person');
+    add('🔁', 'From', from && from.label !== to.label ? from.label : null, 'swap_horiz');
+    add('👉', 'Next step', byDev ? 'Submit again when the changes are ready' : 'Fix the issue and resubmit', 'arrow_forward');
   } else if (!bad) {
     add('📦', 'Version', ver, 'inventory_2');
     add('🔁', 'Status', from && from.label !== to.label ? `${from.label} → ${to.label}` : to.label, 'swap_horiz');
@@ -209,7 +215,7 @@ export function statusCard({ app, account, channel, version, extra, from, to, at
       : to.category === 'live' && app.store === 'google' ? 'View in Play Console' : consoleLink.text;
     btns.push({ text, url: consoleLink.url });
   }
-  if (bad && extra?.messageId) { const u = radarLink(app, '/dashboard/attention', { email: extra.messageId }); if (u) btns.unshift({ text: 'View email', url: u }); }
+  if (bad && !byDev && extra?.messageId) { const u = radarLink(app, '/dashboard/attention', { email: extra.messageId }); if (u) btns.unshift({ text: 'View email', url: u }); }
   const radar = radarLink(app, bad ? '/dashboard/attention' : '/dashboard/apps');
   if (radar) btns.push({ text: 'Open in Review Radar', url: radar });
   if (bad && radar) btns.push({ text: 'Mark resolved', url: radarLink(app, '/dashboard/attention', { resolve: `${app.key || ''}|${channel}|${version || ''}` }) });
@@ -219,7 +225,7 @@ export function statusCard({ app, account, channel, version, extra, from, to, at
 
   // ── text version (posting as a user: Chat does not allow cards there) ──
   const lines = [];
-  if (bad && config.mentionAll) lines.push(`<users/all> Rejection on ${storeName} — summary below 👇`, '');
+  if (bad && !byDev && config.mentionAll) lines.push(`<users/all> Rejection on ${storeName} — summary below 👇`, '');
   lines.push(`${h.emoji}  *${title}*`, `${clean(app.name)} · ${storeName}${bad ? ` · ${clean(ver)}` : ''}`);
   for (const r of rows) lines.push('', `${r.icon}  *${r.label}*`, clean(r.value));
   if (ai) {

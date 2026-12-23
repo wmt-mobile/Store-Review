@@ -27,11 +27,11 @@ const LABELS = {
     PROCESSING_FOR_APP_STORE: 'Approved · processing',
     READY_FOR_DISTRIBUTION: 'Live',
     READY_FOR_SALE: 'Live',
-    REJECTED: 'Rejected',
-    METADATA_REJECTED: 'Rejected · Metadata',
-    INVALID_BINARY: 'Rejected · Invalid binary',
+    REJECTED: 'Store rejected',
+    METADATA_REJECTED: 'Store rejected · Metadata',
+    INVALID_BINARY: 'Store rejected · Invalid binary',
     PREPARE_FOR_SUBMISSION: 'Prepare for submission',
-    DEVELOPER_REJECTED: 'Removed from review',
+    DEVELOPER_REJECTED: 'Developer rejected',
     DEVELOPER_REMOVED_FROM_SALE: 'Removed from sale',
     REMOVED_FROM_SALE: 'Removed from sale',
     WAITING_FOR_EXPORT_COMPLIANCE: 'Export compliance needed',
@@ -45,9 +45,10 @@ const LABELS = {
     ROLLOUT: 'Staged rollout',
     HALTED: 'Rollout halted',
     DRAFT: 'Draft release',
-    REJECTED: 'Rejected',
+    REJECTED: 'Store rejected',
+    DEVELOPER_REJECTED: 'Developer rejected',
     REMOVED: 'Removed',
-    POLICY_ACTION: 'Rejected · Policy action',
+    POLICY_ACTION: 'Store rejected · Policy action',
   },
 };
 
@@ -123,7 +124,7 @@ export function chartSeries(M, days, now = Date.now()) {
       if (isPending(h.category)) {
         if (h.category === 'submitted' || startAt == null) {
           if (day && (h.category === 'submitted' || startAt == null)) day.submitted++;
-          startAt ??= h.at;
+          startAt = h.at; // sent again → the clock restarts
         }
       } else if (h.category === 'approved' || h.category === 'live') {
         if (startAt != null) {
@@ -131,7 +132,7 @@ export function chartSeries(M, days, now = Date.now()) {
           startAt = null;
         }
       } else if (isAttention(h.category)) {
-        if (day) day.rejected++;
+        if (day && h.to !== 'DEVELOPER_REJECTED') day.rejected++;
         startAt = null;
       }
     }

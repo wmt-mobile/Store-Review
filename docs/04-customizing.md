@@ -145,3 +145,19 @@ When a Play Console email is a **rejection, removal or policy action**, `src/goo
 On the dashboard, **Needs attention** cards show the summary, and **View email** opens the original email as it looks in Gmail. It's served by `GET /api/email/:id`, which only returns emails the bot has linked to an app, rendered in a sandboxed frame with scripts blocked.
 
 To change the wording or the sections, edit `PROMPT` and `parseSummary()` in `src/ai.js`. If Groq fails or there's no key, the message still posts, with the full email but no summary.
+
+## Release statuses (Chat, board and activity)
+| Status | When | Posted to Chat |
+|---|---|---|
+| Sent for review | A build is submitted | Yes |
+| Resubmitted for review | The same version is submitted again (after a rejection, or pulled and sent again). Shows `old build → new build` on Apple | Yes |
+| In review | The store started the review | Yes |
+| Approved · ready to publish | Passed review, waiting for release | Yes |
+| Live / Staged rollout | On the store | Yes |
+| Store rejected (· Metadata, · Invalid binary, · Policy action) | The store refused it. If the reason email arrives later, a second "details" message follows | Yes |
+| Developer rejected | Your team pulled the build from review (Apple: `DEVELOPER_REJECTED`, or back to "Prepare for submission"; Play: the build left the track before release). Not counted in approval rate or review time | Yes |
+| Removed | Removed from sale / suspended | Yes |
+| Draft / Prepare for submission | Not submitted yet | No |
+
+- The board's **Live** column lists every version on the store, also while a newer one is in review or rejected.
+- A Play policy notice about a live build stays under Rejected until a new build is sent or it is marked resolved.

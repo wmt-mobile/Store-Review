@@ -1,6 +1,6 @@
 // Change detection, de-dupe, review duration and error alerts.
 // Every source (Apple poll, Apple webhook poke, Play poll, Gmail) funnels through update().
-import { describe, isPending, isTerminal, RELEASE_CHANNELS } from './status-map.js';
+import { describe, isPending, isTerminal, isDeveloperRejected, RELEASE_CHANNELS } from './status-map.js';
 import { statusCard, safeSend } from './chat.js';
 import { consoleLinks } from './links.js';
 import { appKeyOf, errText } from './util.js';
@@ -101,20 +101,27 @@ export class Tracker {
     const chans = (this.d.channels[appKey] ||= {});
     const prev = chans[channel];
     // Same build pulled from review and sent again between two polls: the status never looked different,
-    // but Apple's submission time moved forward. That is a new review cycle, so it must post again.
-    const resubmitted = Boolean(
-      prev && prev.status === status && (prev.version || '') === (version || '') &&
-      submittedAt && prev.submittedAt && submittedAt > prev.submittedAt + 60_000 &&
-      isPending(describe(app.store, channel, status).category)
-    );
+    // but Apple's submission time moved forward, or the version has another build attached (only possible after
+    // pulling it). That is a new review cycle, so it must post again.
+    const sameVersion = Boolean(prev) && (prev.version || '') === (version || '');
+    const newSubmission = Boolean(submittedAt && prev?.submittedAt && submittedAt > prev.submittedAt + 60_000);
+    const newBuild = Boolean(app.store === 'apple' && extra?.build && prev?.extra?.build && extra.build !== prev.extra.build);
+    const resubmitted = sameVersion && prev.status === status && (newSubmission || newBuild) && isPending(describe(app.store, channel, status).category);
     const sameState = prev && prev.status === status && (prev.version || '') === (version || '') && !resubmitted;
     if (sameState) {
       // refresh non-identity fields silently (reason may arrive later, submittedAt from API)
       let dirty = false;
-      if (reason && !prev.reason) { prev.reason = reason; dirty = true; }
+      const lateReason = Boolean(reason && !prev.reason);
+      if (lateReason) { prev.reason = reason; dirty = true; }
       if (submittedAt && !prev.submittedAt && isPending(describe(app.store, channel, status).category)) { prev.submittedAt = submittedAt; dirty = true; }
       if (extra) { prev.extra = { ...prev.extra, ...extra }; dirty = true; }
       if (dirty) this.store.save();
+      // The store API said "rejected" first and the email with the reason came later: post the details too.
+      const d = describe(app.store, channel, status);
+      if (lateReason && eventId && d.category === 'rejected' && this.canPost(app, channel, d.category)) {
+        await this.post({ app, channel, version, extra: { ...prev.extra, rejectionDetails: true }, from: null, to: d, at, submittedAt: prev.submittedAt, reason });
+        return { changed: false, notified: true };
+      }
       return { changed: false, notified: false };
     }
 
@@ -135,10 +142,17 @@ export class Tracker {
     // submittedAt: start the clock when a review cycle begins, keep it through to the result
     let subAt = null;
     if (isPending(to.category)) {
-      subAt = submittedAt || (!versionChanged && prev?.submittedAt && isPending(from?.category) ? prev.submittedAt : null) || at;
+      subAt = resubmitted ? (newSubmission ? submittedAt : at) : submittedAt || (!versionChanged && prev?.submittedAt && isPending(from?.category) ? prev.submittedAt : null) || at;
     } else if (isTerminal(to.category) || to.category === 'action') {
       subAt = !versionChanged ? prev?.submittedAt || submittedAt || null : submittedAt || null;
     }
+
+    // Sent again under the same version: say so, with the build that was replaced.
+    const hadReview = (this.d.history[appKey] || []).some((h) => h.channel === channel && (h.version || '') === (version || '') && h.to !== 'READY_FOR_REVIEW' && isPending(describe(app.store, channel, h.to).category));
+    const again = to.category === 'submitted' && sameVersion && (resubmitted || hadReview);
+    // the build last sent for this version (a draft in between may already carry the next one)
+    const sentBuild = (sameVersion && (prev.extra?.sentBuild || (from.category !== 'draft' && prev.extra?.build))) || undefined;
+    if (app.store === 'apple' && extra) extra = { ...extra, sentBuild: isPending(to.category) ? extra.build : sentBuild };
 
     chans[channel] = {
       version: version || '',
@@ -146,7 +160,7 @@ export class Tracker {
       since: lastPrior?.to === status ? lastPrior.at : at,
       submittedAt: subAt,
       // review time stops at approval: approved → live keeps the time it took to get approved
-      reviewMs: subAt && isTerminal(to.category)
+      reviewMs: subAt && isTerminal(to.category) && !isDeveloperRejected(status)
         ? (to.category === 'live' && from?.category === 'approved' && !versionChanged ? prev.reviewMs || (prev.since ? prev.since - subAt : null) : at - subAt)
         : null,
       reason: reason || ((to.category === 'rejected' || to.category === 'action') && !versionChanged ? prev?.reason : null) || null,
@@ -171,29 +185,52 @@ export class Tracker {
     if (notify && from && from.category === to.category && from.label === to.label && !versionChanged && !resubmitted) notify = false;
     // already posted before (same version, same status) — don't post it twice
     if (lastPrior?.to === status) notify = false;
-    if (app.hidden || app.muted) notify = false;
-    if (!NOTIFY_CHANNELS.has(channel) || SILENT_CATEGORIES.has(to.category)) notify = false;
-    // Onboarding step 3 "Post these events" (prefs.chatEvents); every event posts unless switched off.
-    const evKey = { submitted: 'submitted', in_review: 'in_review', approved: 'approved', live: 'live', rejected: 'rejected', action: 'rejected', removed: 'rejected' }[to.category];
-    if (notify && evKey && this.config.chatEvents?.[evKey] === false) notify = false;
+    if (!this.canPost(app, channel, to.category)) notify = false;
 
     this.store.save();
     this.onEvent('status', { app, channel, version, from: prev?.status || null, to: status, reason: reason || null, notify });
     if (!notify) return { changed: true, notified: false };
 
-    const account = this.accountById(app.accountId);
-    const threadKey = this.threadFor(appKey, version);
-    const card = statusCard({
+    const previousBuild = sentBuild && extra?.build && sentBuild !== extra.build ? sentBuild : null;
+    const held = await this.post({
       app,
-      account,
       channel,
       version,
-      extra: { ...prev?.extra, ...extra },
+      // details of another version (old AI summary, email, build) don't belong in this message
+      extra: { ...(versionChanged ? {} : prev?.extra), ...extra, ...(again ? { resubmitted: true, previousBuild } : {}) },
       from: versionChanged ? null : from,
       to,
       at,
       submittedAt: subAt,
       reason: chans[channel].reason,
+    });
+    return held ? { changed: true, notified: false, held: true } : { changed: true, notified: true };
+  }
+
+  /** May this app + status be posted to Chat (watched, not muted, release channel, event switched on)? */
+  canPost(app, channel, category) {
+    if (!this.isInitialized(app.accountId) || app.hidden || app.muted) return false;
+    if (!NOTIFY_CHANNELS.has(channel) || SILENT_CATEGORIES.has(category)) return false;
+    // Onboarding step 3 "Post these events" (prefs.chatEvents); every event posts unless switched off.
+    const evKey = { submitted: 'submitted', in_review: 'in_review', approved: 'approved', live: 'live', rejected: 'rejected', action: 'rejected', removed: 'rejected' }[category];
+    return !(evKey && this.config.chatEvents?.[evKey] === false);
+  }
+
+  /** Post one status card. Returns true when quiet hours held it back. */
+  async post({ app, channel, version, extra, from, to, at, submittedAt, reason }) {
+    const account = this.accountById(app.accountId);
+    const threadKey = this.threadFor(app.key, version);
+    const card = statusCard({
+      app,
+      account,
+      channel,
+      version,
+      extra,
+      from,
+      to,
+      at,
+      submittedAt,
+      reason,
       links: [...consoleLinks(app, account, channel), ...(extra?.emailUrl ? [{ text: 'Open email', url: extra.emailUrl }] : [])],
     });
     const target = { webhook: app.chatWebhook || this.config.chatWebhook, threadKey };
@@ -201,10 +238,10 @@ export class Tracker {
       // Quiet hours: hold non-critical posts, sent in order once the window ends (flushHeld).
       (this.d.meta.held ||= []).push({ card, target, at });
       this.store.save();
-      return { changed: true, notified: false, held: true };
+      return true;
     }
     await this.send(card, target);
-    return { changed: true, notified: true };
+    return false;
   }
 
   /** Post messages held during quiet hours (oldest first). */

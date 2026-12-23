@@ -6,7 +6,7 @@ const S = (emoji, label, category) => ({ emoji, label, category });
 
 export const APP_STORE = {
   PREPARE_FOR_SUBMISSION: S('📝', 'Prepare for submission', 'draft'),
-  DEVELOPER_REJECTED: S('↩️', 'Removed from review', 'draft'),
+  DEVELOPER_REJECTED: S('↩️', 'Developer rejected', 'rejected'),
   READY_FOR_REVIEW: S('📤', 'Ready for review', 'submitted'),
   WAITING_FOR_REVIEW: S('📤', 'Sent for review', 'submitted'),
   WAITING_FOR_EXPORT_COMPLIANCE: S('⚠️', 'Waiting for export compliance', 'action'),
@@ -19,7 +19,7 @@ export const APP_STORE = {
   READY_FOR_DISTRIBUTION: S('🚀', 'Live', 'live'),
   READY_FOR_SALE: S('🚀', 'Live', 'live'),
   REPLACED_WITH_NEW_VERSION: S('🔁', 'Replaced with new version', 'live'),
-  REJECTED: S('❌', 'Rejected', 'rejected'),
+  REJECTED: S('❌', 'Store rejected', 'rejected'),
   METADATA_REJECTED: S('❌', 'Metadata rejected', 'rejected'),
   INVALID_BINARY: S('❌', 'Invalid binary', 'rejected'),
   DEVELOPER_REMOVED_FROM_SALE: S('⛔', 'Removed from sale', 'removed'),
@@ -47,7 +47,8 @@ export const PLAY = {
   ROLLOUT: S('📈', 'Staged rollout', 'live'),
   HALTED: S('⏸️', 'Rollout halted', 'action'),
   DRAFT: S('📝', 'Draft release', 'draft'),
-  REJECTED: S('❌', 'Rejected', 'rejected'),
+  REJECTED: S('❌', 'Store rejected', 'rejected'),
+  DEVELOPER_REJECTED: S('↩️', 'Developer rejected', 'rejected'),
   REMOVED: S('⛔', 'Removed / suspended', 'removed'),
   POLICY_ACTION: S('⚠️', 'Policy action required', 'action'),
 };
@@ -75,6 +76,8 @@ export const channelLabel = (ch) => CHANNEL_LABELS[ch] || (ch ? `Track: ${ch}` :
 
 /** Statuses for which "time since submission" should keep counting. */
 export const isPending = (category) => category === 'submitted' || category === 'in_review';
+/** The team pulled the build from review itself: it needs a resubmit, but it isn't a store decision (no stats, no review time). */
+export const isDeveloperRejected = (status) => status === 'DEVELOPER_REJECTED';
 /** Statuses that end a review cycle. */
 export const isTerminal = (category) => ['approved', 'live', 'rejected', 'removed'].includes(category);
 

@@ -288,7 +288,7 @@ test('rejection Chat message carries the AI summary and the full email', async (
   const c = statusCard({ app: { name: 'Telfon', store: 'google', accountId: 'a' }, channel: 'production', version: '193 (1.3.80)', at: Date.now(),
     from: describe('google', 'production', 'SENT_FOR_REVIEW'), to: describe('google', 'production', 'REJECTED'),
     extra: { ai: { title: 'Permission issue', issues: ['A'], fixes: ['B'], deadline: '' }, mailText: 'x'.repeat(9000), mailSubject: 'Rejected' } });
-  assert.match(c.chatText, /^🚫 {2}\*Rejected\*\nTelfon · Google Play · 1\.3\.80 \(193\)/);
+  assert.match(c.chatText, /^🚫 {2}\*Store rejected\*\nTelfon · Google Play · 1\.3\.80 \(193\)/);
   assert.match(c.chatText, /🚫 {2}\*Issue\*\nPermission issue/);
   assert.match(c.chatText, /📧 {2}\*Full email\*/);
   assert.ok(c.chatText.length <= 4096, `fits one Chat message (${c.chatText.length})`);

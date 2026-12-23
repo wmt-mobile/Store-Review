@@ -3,8 +3,8 @@ import { isAttention, isPending, statusLabel } from '../../lib/model.js';
 
 /** Activity rows carry the server label only; map it to the design wording. */
 const LABEL_FIX = {
-  apple: { 'Sent for review': 'Waiting for review', 'Ready for review': 'Ready for review', 'Approved – pending your release': 'Approved · ready to publish', 'Approved – Apple releasing': 'Approved · Apple releasing', 'Metadata rejected': 'Rejected · Metadata', 'Invalid binary': 'Rejected · Invalid binary' },
-  google: { 'Release sent to Google': 'Sent for review', 'Ready to publish (managed publishing)': 'Approved · ready to publish', 'Policy action required': 'Rejected · Policy action', 'Removed / suspended': 'Removed' },
+  apple: { 'Sent for review': 'Waiting for review', 'Ready for review': 'Ready for review', 'Approved – pending your release': 'Approved · ready to publish', 'Approved – Apple releasing': 'Approved · Apple releasing', 'Metadata rejected': 'Store rejected · Metadata', 'Invalid binary': 'Store rejected · Invalid binary' },
+  google: { 'Release sent to Google': 'Sent for review', 'Ready to publish (managed publishing)': 'Approved · ready to publish', 'Policy action required': 'Store rejected · Policy action', 'Removed / suspended': 'Removed' },
 };
 export const fixLabel = (store, label) => (label ? LABEL_FIX[store]?.[label] || label : '');
 export function eventTo(store, e) {
@@ -20,6 +20,7 @@ export function approvalRates(apps, now = Date.now()) {
     let inReview = false;
     for (const h of hist) {
       if (isPending(h.category)) { inReview = true; continue; }
+      if (h.to === 'DEVELOPER_REJECTED') { inReview = false; continue; } // pulled by the team: not a store decision
       if (!inReview || now - h.at > 30 * 86_400_000) { inReview = false; continue; }
       if (h.category === 'approved' || h.category === 'live') acc[a.store].ok++;
       else if (isAttention(h.category)) acc[a.store].bad++;

@@ -1,5 +1,5 @@
 // Pure: builds the dashboard model from store data.
-import { describe, channelLabel, isPending, CATEGORY_ORDER, RELEASE_CHANNELS } from '../status-map.js';
+import { describe, channelLabel, isPending, isDeveloperRejected, CATEGORY_ORDER, RELEASE_CHANNELS } from '../status-map.js';
 import { primaryConsoleUrl, consoleLinks } from '../links.js';
 import { displayVersion } from '../util.js';
 
@@ -144,7 +144,9 @@ export function reviewTook(history, channel, version, stored) {
   let took = null;
   for (const h of hs) {
     const cat = describe(channel === 'appstore' || channel === 'testflight' ? 'apple' : 'google', channel, h.to).category;
-    if (isPending(cat)) start ??= h.at;
+    if (cat === 'submitted') start = h.at; // sent again → the clock restarts
+    else if (cat === 'in_review') start ??= h.at;
+    else if (isDeveloperRejected(h.to)) start = null;
     else if (start != null && ['approved', 'live', 'rejected', 'removed', 'action'].includes(cat)) {
       took = h.at - start;
       start = null;
@@ -210,8 +212,11 @@ function buildStats(data, now) {
       const cat = describe(app.store, h.channel, h.to).category;
       const group = app.store === 'google' ? 'play' : h.channel === 'testflight' ? 'testflight' : 'appstore';
       if (isPending(cat)) {
-        start[h.channel] ??= h.at;
+        if (cat === 'submitted') start[h.channel] = h.at;
+        else start[h.channel] ??= h.at;
         if (cat === 'submitted' && now - h.at < 7 * 86_400_000) submitted7++;
+      } else if (isDeveloperRejected(h.to)) {
+        delete start[h.channel];
       } else if (['approved', 'live', 'rejected'].includes(cat)) {
         if (start[h.channel] != null && now - h.at < 90 * 86_400_000) durations[group].push(h.at - start[h.channel]);
         if (start[h.channel] != null && now - h.at < 30 * 86_400_000) cat === 'rejected' ? rejected30++ : approved30++;

@@ -100,7 +100,7 @@ export function pushMessage({ app, channel, version, to, extra, submittedAt, at 
     in_review: [`${app.name} is in review`, `${store} · ${v}${took ? ` · was waiting ${took}` : ''}`],
     approved: [`${app.name} approved`, `${platform} ${v} is ready to publish on ${store}${took ? ` · review took ${took}` : ''}`],
     live: [`${app.name} is live`, `${platform} ${v} is live on ${store}`],
-    rejected: [`${app.name} rejected`, `${store} · ${v} · ${d.label}${extra?.ai ? '. AI summary ready' : ''}`],
+    rejected: [`${app.name} ${to === 'DEVELOPER_REJECTED' ? 'removed from review' : 'rejected'}`, `${store} · ${v} · ${d.label}${extra?.ai ? '. AI summary ready' : ''}`],
     stuck: [`${app.name} over limit`, `${store} · ${v} has been in review ${fmtDuration(elapsedMs || 0)}. Consider an expedited review.`],
   }[ev];
   return T ? { event: ev, title: T[0], body: T[1] } : null;

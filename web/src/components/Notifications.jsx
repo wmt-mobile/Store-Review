@@ -6,7 +6,7 @@ import { Check, Timer, X, Hourglass, Send, Rocket, Settings, ArrowRight, BellOff
 import { useData, useUi } from '../lib/store.jsx';
 import { api, post } from '../lib/api.js';
 import { ago, dayKey, dur } from '../lib/format.js';
-import { storeName, statusLabel } from '../lib/model.js';
+import { storeName } from '../lib/model.js';
 import { AppIcon, cx } from './ui.jsx';
 
 // ── tiny shared store (prefs + read marker) ──
@@ -72,8 +72,8 @@ function toItem(a, M) {
     title = `${short(a.appName)} is live`;
     body = `${sName} · ${a.version}`;
   } else if (cat === 'rejected') {
-    title = `${short(a.appName)} rejected`;
-    body = `${sName} · ${statusLabel(a.store, null, a.label).replace(/^Rejected · /, '')}${current && ch.ai ? ' · AI summary ready' : ''}`;
+    title = `${short(a.appName)} ${a.status === 'DEVELOPER_REJECTED' ? 'removed from review' : 'rejected'}`;
+    body = `${sName} · ${a.version} · ${a.label}${current && ch.ai ? ' · AI summary ready' : ''}`;
   } else return null;
   return { id: a.id, at: a.at, cat, event: EVENT[a.category], title, body, appName: a.appName, iconUrl: a.iconUrl, appKey: a.appKey, store: a.store };
 }

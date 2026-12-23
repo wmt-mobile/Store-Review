@@ -32,11 +32,12 @@ function releasesOf(app, channel) {
   }
   return [...by.entries()]
     .map(([version, events]) => {
-      const firstPending = events.find((e) => isPending(e.category));
+      // latest review cycle: a build pulled and sent again starts a new one
+      const firstPending = [...events].reverse().find((e) => e.category === 'submitted') || events.find((e) => isPending(e.category));
       const last = events[events.length - 1];
       // the review clock stops at the first result (approval), not when it goes live
       const decided = firstPending && events.find((e) => e.at >= firstPending.at && !isPending(e.category));
-      const tookMs = decided ? decided.at - firstPending.at : null;
+      const tookMs = decided && decided.to !== 'DEVELOPER_REJECTED' ? decided.at - firstPending.at : null;
       return { version, events, last, firstPending, decided, tookMs, attempts: events.filter((e) => e.category === 'submitted').length, rejected: events.some((e) => isAttention(e.category)) };
     })
     .sort((a, b) => b.last.at - a.last.at);
